@@ -1,0 +1,24 @@
+# R session files
+.RData
+.RData*
+.Rhistory
+.Rproj.user/
+*.Rproj
+
+# Large data (download from the Fermi LAT catalog page)
+*.fit
+*.fits
+
+# Archives and OS clutter
+*.zip
+.DS_Store
+Thumbs.db
+
+# LaTeX build files
+*.aux
+*.log
+*.out
+*.toc
+*.bbl
+*.blg
+*.synctex.gz

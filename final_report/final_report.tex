@@ -1,0 +1,414 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{graphicx,booktabs,tabularx,float,amsmath,caption,xcolor,longtable}
+\usepackage[hidelinks]{hyperref}
+\captionsetup{font=small,labelfont=bf}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcommand{\fig}[4][0.85]{\begin{figure}[H]\centering\includegraphics[width=#1\linewidth]{#2}\caption{#3}\label{#4}\end{figure}}
+% Red markers: items only you can fill in. Search for TODO before submitting.
+\newcommand{\todo}[1]{{\color{red}\textbf{[TODO: #1]}}}
+% All figures are separate PNG files in this folder (from out_final/).
+
+\begin{document}
+\begin{titlepage}
+\centering\vspace*{5cm}
+{\LARGE\bfseries Classifying Pulsar and Blazar Candidates in the Fermi-LAT Gamma-Ray Catalog\par}
+\vspace{1cm}{\large Final Report\par}
+\vspace{2cm}Tanay Ayiliath (1 member)\par
+\vspace{1cm}DSAI 5103-001 Intelligent Data Analytics\par Fall 2026\par
+Instructor: Dr. Charles Nicholson\par December 16, 2026
+\end{titlepage}
+
+\section*{Executive Summary}
+\paragraph{Problem.} The Fermi-LAT 4FGL-DR4 catalog lists 2,423 gamma-ray sources with no known counterpart. Follow-up observations are costly, so astronomers need a ranked list of the sources most likely to be pulsars. This project asks two questions. Can catalog spectral and variability measurements separate pulsars from blazars? And do flexible models do clearly better than a linear baseline?
+
+\paragraph{Data and approach.} The labelled data has 320 pulsars and 3,933 blazars, so pulsars make up only 7.5\% of it. Sixteen predictors describe spectral shape, brightness, variability and hardness. I compared six models: logistic regression, elastic net, MARS, random forest, XGBoost and a radial SVM. Nested, repeated, stratified cross-validation tuned and tested each one. The main metric is precision-recall AUC (PR-AUC), because accuracy hides failure on a rare class.
+
+\paragraph{Main concerns and assumptions.}
+\begin{itemize}\setlength\itemsep{0pt}
+\item Known sources are not a random sample. Bright sources are easier to identify, so a model could learn brightness and not physics.
+\item Unassociated sources are fainter, less variable and more curved than labelled ones. Cross-validation scores may overstate performance on them.
+\item The model only knows two classes. An unassociated source may be neither.
+\item I left out columns that may reveal the label, such as \texttt{SpectrumType}, to limit leakage.
+\end{itemize}
+
+\paragraph{Findings.}
+\begin{itemize}\setlength\itemsep{0pt}
+\item All six models rank pulsars far better than random. Random forest scores highest with a PR-AUC of 0.930, against 0.075 for a random ranking.
+\item All six models sit within 0.010 PR-AUC of each other, well inside one fold standard deviation (about 0.02). Logistic regression scores 0.923. Extra model complexity adds little.
+\item Curvature significance, curvature and fractional variability carry the most signal.
+\item Dropping the brightness predictors lowers PR-AUC by only 0.012. Dropping the uncertain BCU blazars raises it to 0.979, so BCUs are the hardest cases.
+\item At a cut-off that gives 80\% precision on labelled data, the model keeps 89\% of known pulsars. On unassociated sources, 619 pass this cut-off. Of these, 31 look unlike the training data and carry a flag, which leaves 588 unflagged candidates.
+\end{itemize}
+
+\paragraph{Recommendations.}
+\begin{itemize}\setlength\itemsep{0pt}
+\item Use the ranked list (Appendix~\ref{app:cands}) to order pulsation searches, starting with high-scoring, unflagged sources.
+\item Size the list to the observing time. On labelled data, the top 100 sources were all pulsars.
+\item Logistic regression is a fair choice if a simpler, easier-to-check model is preferred. It costs only 0.007 PR-AUC.
+\item Treat scores as a guide, not as identifications, and retrain as later catalog releases add new associations.
+\end{itemize}
+\clearpage
+
+\section{Introduction}
+This project studies whether catalog measurements can separate gamma-ray pulsars from blazars. The Fermi Large Area Telescope (LAT) surveys the sky in gamma rays. Its source catalog lists many sources with no known counterpart at other wavelengths. Follow-up observations take time, so a ranked list of likely pulsars can help decide what to check first.
+
+A pulsar is a spinning neutron star. A blazar is an active galaxy with a jet from its central black hole pointed close to our line of sight. Pulsar gamma-ray spectra usually curve and fall off at high energies. Blazar brightness often changes a lot over time. Spectral shape and variability should therefore help separate the two.
+
+Earlier work already applies machine learning to this task. For example, Pathania et al.\ applied random forest and XGBoost to DR4 unassociated sources \cite{pathania}. This project does not claim that using machine learning here is new. It compares simple and complex course methods, checks the predicted probabilities, and studies how unassociated sources differ from the labelled data.
+
+\paragraph{Research question.} Can catalog spectral and variability measurements separate pulsars from blazars, and do flexible models do clearly better than a linear baseline? A second aim is to turn the best model into a ranked, flagged shortlist of unassociated sources.
+
+\section{Data Description and Exploratory Analysis}
+\sloppy
+The data is the 4FGL-DR4 catalog \cite{dr4}, file \texttt{gll\_psc\_v35.fit} \cite{fssc}. It has 7,195 sources, one per row. Table~\ref{tab:use} shows how I used them. The pulsar class includes PSR and MSP (millisecond pulsar) labels. The blazar class includes BL Lac, FSRQ and blazar candidates of uncertain type (BCU). The class counts merge upper-case and lower-case catalog labels.
+
+\begin{table}[H]\centering\caption{Use of catalog sources (column \texttt{CLASS1}).}\label{tab:use}
+\begin{tabularx}{\linewidth}{Lrl}\toprule
+Group & Sources & Use\\\midrule
+Pulsar (179 msp, 141 psr, after merging case) & 320 & Positive class\\
+Blazar (1,623 BCU, 1,490 BL Lac, 820 FSRQ) & 3,933 & Negative class\\
+Unassociated (blank class) & 2,423 & Scored only, after model selection\\
+All other classes & 519 & Excluded\\\bottomrule
+\end{tabularx}\end{table}
+
+Pulsars make up only 7.5\% of the 4,253 labelled sources. So accuracy is not a useful metric here. A model that calls every source a blazar would be 92.5\% accurate and find no pulsars.
+
+\subsection{Variables and data quality}
+The models use sixteen predictors. Table~\ref{tab:vars} defines each one, gives the short name used in the figures and code, and names the catalog column it comes from. The seven hardness ratios are
+\begin{equation}
+\mathrm{HR}_{i,i+1} = \frac{b-a}{b+a},
+\end{equation}
+where $a$ and $b$ are the $\nu F_\nu$ values in energy bands $i$ and $i+1$ (columns 1 to 8 of \texttt{nuFnu\_Band}). A ratio near $+1$ means the spectrum rises into the higher band. A ratio near $-1$ means it falls.
+
+\begin{table}[H]\centering\caption{Predictor definitions. All come from the first HDU of \texttt{gll\_psc\_v35.fit}. Non-positive values become missing before $\log_{10}$.}\label{tab:vars}\small
+\begin{tabularx}{\linewidth}{llL}\toprule
+Short name & Catalog column & Meaning\\\midrule
+\texttt{PL\_Index} & \texttt{PL\_Index} & Photon index of a simple power-law fit\\
+\texttt{LP\_Index} & \texttt{LP\_Index} & Photon index at the pivot energy of the log-parabola fit\\
+\texttt{LP\_beta} & \texttt{LP\_beta} & Curvature $\beta$ of the log-parabola fit. Larger means a more curved spectrum\\
+\texttt{log\_LP\_SigCurv} & \texttt{LP\_SigCurv} & $\log_{10}$ significance (in $\sigma$) of the log-parabola curvature\\
+\texttt{log\_Signif} & \texttt{Signif\_Avg} & $\log_{10}$ detection significance over the full period\\
+\texttt{log\_Flux1000} & \texttt{Flux1000} & $\log_{10}$ photon flux, 1--100 GeV (ph cm$^{-2}$ s$^{-1}$)\\
+\texttt{log\_EnergyFlux} & \texttt{Energy\_Flux100} & $\log_{10}$ energy flux, 100 MeV--100 GeV (erg cm$^{-2}$ s$^{-1}$)\\
+\texttt{log\_VarIndex} & \texttt{Variability\_Index} & $\log_{10}$ variability index from yearly light curves. Higher means more variable\\
+\texttt{FracVar} & \texttt{Frac\_Variability} & Fractional variability of the yearly light curve\\
+\texttt{HR12} \ldots\ \texttt{HR78} & \texttt{nuFnu\_Band} & Hardness ratios between neighbouring energy bands (equation above)\\\bottomrule
+\end{tabularx}\end{table}
+
+Table~\ref{tab:quality} gives the main data quality findings. Appendix~\ref{app:quality} has the full summary.
+
+\begin{table}[H]\centering\caption{Main data quality findings for labelled sources.}\label{tab:quality}\small
+\begin{tabularx}{\linewidth}{LLL}\toprule
+Issue & Finding & Treatment\\\midrule
+Missing curvature significance (log) & 9.1\% missing, including non-positive values set to missing & Median imputation and missing flag\\
+Missing log-parabola index and curvature & 1 source (0.02\%) & Median imputation only. Flags for values missing in under 1\% of training rows are dropped\\
+Skew & Curvature (not logged) 1.50, log variability index 1.73 & Log transform of selected positive variables, plus clipping\\
+Outliers (1.5 IQR rule) & 7.1\% for log variability index, 6.3\% for HR34, 6.0\% for curvature & Clip at 0.5th and 99.5th percentiles\\
+Hardness ratios near $-1$ or 1 & Happens when one band value is very small compared to the other & Kept\\
+Fractional variability & Many values are zero (25th percentile is 0) & Kept as given\\\bottomrule
+\end{tabularx}\end{table}
+
+I clipped outliers but did not remove them, because unusual values can be real properties of a source.
+
+\subsection{Class differences}
+All figures use the same colours: blue for blazars, red for pulsars and grey for unassociated sources.
+
+Curvature and variability show clear differences between the classes. In Figure~\ref{fig:dens}, pulsars tend to have higher curvature (\texttt{LP\_beta}) than blazars. Their variability index also sits at low values. Pulsars also tend to have higher energy flux. This may partly reflect which sources are easier to identify, and is not purely a physical property.
+\fig{fig2_densities.png}{Distributions of four predictors for blazars, pulsars and unassociated sources. See Table~\ref{tab:vars} for names.}{fig:dens}
+
+Figure~\ref{fig:scatter} shows that most pulsars sit at high curvature and low variability. But many blazars share this region, so these two variables are not enough on their own.
+\fig[0.8]{fig3_curv_var.png}{Curvature against $\log_{10}$ variability index for labelled sources.}{fig:scatter}
+
+Figure~\ref{fig:corr} shows strong correlation between the two photon indices. Flux, energy flux and detection significance also move together. This can make logistic regression coefficients unstable. It is one reason to include a penalized model.
+\fig[0.8]{fig4_correlation.png}{Correlation matrix of the predictors for labelled sources.}{fig:corr}
+
+Pulsars cluster near the Galactic plane, while blazars spread more widely (Figure~\ref{fig:lat}). Unassociated sources also cluster near the plane. The models do not use position as a predictor. Position mostly reflects where sources are easy to identify, and a model could learn that effect.
+\fig[0.8]{fig5_latitude.png}{Absolute Galactic latitude by group.}{fig:lat}
+
+\subsection{Principal component analysis}\label{sec:pca}
+PCA uses the imputed, clipped and scaled labelled data, including the one remaining missing flag. In the draft, two flags for a single missing log-parabola fit became extreme after scaling and dominated PC4. The final run drops flags for values missing in under 1\% of training rows, which removes them.
+
+The first three components now explain 57.4\% of the variance, and seven explain 83.5\%. PC1 (26.1\%) loads mainly on flux, energy flux, detection significance and variability. PC2 (19.2\%) contrasts the photon indices with flux and significance. PC3 (12.0\%) contrasts curvature with variability. In Figure~\ref{fig:pca}, pulsars lie mostly on one side of the PC1 and PC2 plot but overlap with blazars. PCA serves only for exploration. Appendix~\ref{app:pca} lists the loadings.
+\fig[0.8]{fig6_pca.png}{First two principal components of the labelled sources.}{fig:pca}
+
+\section{Methodology}
+The task is binary classification, with pulsar as the positive class. I compare six models (Table~\ref{tab:models}). They range from a linear baseline to flexible non-linear methods, which shows whether extra complexity helps.
+
+\begin{table}[H]\centering\caption{Models and tuning grids. Inner-loop CV picks one setting per outer fold. Appendix~\ref{app:tuning} shows the settings chosen most often.}\label{tab:models}\small
+\begin{tabularx}{\linewidth}{lLL}\toprule
+Model (R package) & Reason & Tuning grid\\\midrule
+Logistic regression (stats) & Simple baseline & None\\
+Elastic net (glmnet) & Handles correlated predictors & alpha in \{0, 0.25, 0.5, 0.75, 1\}, lambda by 5-fold \texttt{cv.glmnet} (lambda.min)\\
+MARS (earth) & Bends and pairwise interactions & degree in \{1, 2\}, nprune in \{5, 10, 15, 20\}\\
+Random forest (ranger) & Non-linear tree ensemble & 500 trees, mtry in \{2, 4, 6, 8\}, min.node.size in \{1, 5, 10\}\\
+Boosted trees (xgboost) & Sequential tree ensemble & depth in \{2, 3, 4, 6\}, rate in \{0.03, 0.1\}, rounds in \{200, 500\}, 0.8 row and column sampling\\
+SVM, radial kernel (e1071) & Smooth non-linear boundary & cost in \{0.1, 1, 10, 100\}, gamma in \{0.01, 0.05, 0.1\}\\\bottomrule
+\end{tabularx}\end{table}
+
+\paragraph{Leakage control.} I removed source names, association fields and secondary class fields. I also removed \texttt{SpectrumType} and the \texttt{PLEC\_*} fit variables, as the choice of spectral model may be linked to prior knowledge of the class. \texttt{Pivot\_Energy} is out too, because it depends on the fitted model. Position and the catalog quality flags (\texttt{Flags}) serve only in the exploration and the robustness checks.
+
+\paragraph{Preprocessing.} Median imputation, missing flags, clipping, centring and scaling all learn from the training fold only. The same fitted steps then transform the matching test fold.
+
+\paragraph{Validation.} The outer loop is stratified 5-fold cross-validation (CV), repeated 3 times, which gives 15 test folds. All models use the same outer folds. Within each outer training set, an inner stratified 3-fold CV picks the tuning setting with the highest PR-AUC. The chosen setting is then refit on the whole outer training set and scored on the outer test fold. The test fold never informs tuning.
+
+\paragraph{Metrics.} The main metric is the area under the precision-recall curve (PR-AUC), calculated as average precision. It suits a rare positive class better than ROC-AUC alone \cite{saito}. A random ranking scores about the pulsar fraction, 0.075. I also report ROC-AUC, Brier score, recall and precision. Recall and precision use a cut-off of 0.5 for comparison. Section~\ref{sec:threshold} chooses a cut-off for follow-up use.
+
+\paragraph{Robustness checks.} I rerun random forest and logistic regression in four ways: (a) without the brightness predictors \texttt{log\_Signif}, \texttt{log\_Flux1000} and \texttt{log\_EnergyFlux}, (b) without BCU sources, (c) without sources that have a non-zero catalog quality flag, and (d) with class weights that give the two classes equal total weight.
+
+\paragraph{Importance.} Permutation importance measures the drop in test-fold PR-AUC when one predictor is shuffled. I shuffle each predictor 5 times in each of the 5 outer test folds of the first repeat.
+
+\paragraph{Unlike the training data.} For each unassociated source, I compute the squared Mahalanobis distance to the labelled sources, using the preprocessed predictors and the labelled mean and covariance. A source gets an out-of-distribution (OOD) flag when its distance is above the 99th percentile of the labelled distances (64.1).
+
+\subsection{Reproducibility}
+The script \texttt{final\_analysis.R} sets the random seed to 5103 once, at the start, and all fold assignments come from this seed. Running it in a folder that holds \texttt{gll\_psc\_v35.fit} recreates every table and figure in this report. I ran the analysis in R 4.6.1 on Windows 11 with FITSio 2.1-6, ggplot2 4.0.3, glmnet 5.1, earth 5.3.6, ranger 0.18.0, xgboost 3.2.1.1 and e1071 1.7-17. The full run took about 55 minutes on my laptop. The script is submitted with this report.
+
+\section{Results}
+\subsection{Model comparison}
+All six models rank pulsars far better than random (Table~\ref{tab:results}). Random forest has the highest mean PR-AUC, 0.930. But its lead over XGBoost is only 0.003, and the spread between best and worst model is 0.010. The fold standard deviation is about 0.02, so there is no clear winner. The folds are repeated and not independent, so the standard deviation is only a guide to spread. Nested tuning also gave almost no gain over the untuned draft models.
+
+\begin{table}[H]\centering\caption{Mean results over 15 outer test folds after nested tuning (standard deviation in brackets for PR-AUC). A lower Brier score is better. Recall and precision use a 0.5 cut-off.}\label{tab:results}
+\begin{tabular}{lccccc}\toprule
+Model & PR-AUC & ROC-AUC & Brier & Recall & Precision\\\midrule
+Random forest & 0.930 (0.024) & 0.988 & 0.017 & 0.789 & 0.924\\
+XGBoost & 0.927 (0.018) & 0.989 & 0.017 & 0.803 & 0.895\\
+SVM (radial) & 0.927 (0.022) & 0.985 & 0.016 & 0.818 & 0.921\\
+Logistic regression & 0.923 (0.024) & 0.986 & 0.017 & 0.815 & 0.887\\
+Elastic net & 0.922 (0.025) & 0.985 & 0.017 & 0.804 & 0.895\\
+MARS & 0.920 (0.020) & 0.983 & 0.017 & 0.808 & 0.912\\\midrule
+\multicolumn{6}{l}{\small Random ranking: PR-AUC 0.075. Constant prediction of 0.075: Brier 0.070.}\\\bottomrule
+\end{tabular}\end{table}
+
+Logistic regression sits only 0.007 PR-AUC below random forest. A simple linear model already captures most of the class separation with these predictors. The precision-recall curves in Figure~\ref{fig:pr} also lie close together. Later sections use random forest, as it scored highest.
+\fig[0.8]{fig7_pr.png}{Precision-recall curves from out-of-fold probabilities averaged over three repeats. The dashed line is the pulsar fraction.}{fig:pr}
+
+\subsection{Robustness checks}
+Table~\ref{tab:ablation} shows the checks. Without the three brightness predictors, PR-AUC falls by only about 0.01 for both models. The models therefore do not lean mainly on brightness, which would be a selection effect. Without BCUs, PR-AUC rises to 0.979, as BCUs are the blazars that look most like pulsars. Without flagged sources, it rises to 0.958, so cleaner catalog fits are easier to classify. Class weights do not help. For logistic regression they raise recall at 0.5 from 0.81 to 0.95, but precision falls from 0.89 to 0.62.
+
+\begin{table}[H]\centering\caption{PR-AUC of random forest and logistic regression under each check. The random baseline changes with the pulsar fraction in each set.}\label{tab:ablation}
+\begin{tabular}{lccccc}\toprule
+Setting & Pulsars & Blazars & Baseline & Random forest & Logistic\\\midrule
+All predictors, all sources & 320 & 3,933 & 0.075 & 0.930 & 0.923\\
+(a) No brightness predictors & 320 & 3,933 & 0.075 & 0.918 & 0.915\\
+(b) No BCU & 320 & 2,310 & 0.122 & 0.979 & 0.976\\
+(c) No flagged sources & 247 & 3,149 & 0.073 & 0.958 & 0.958\\
+(d) Equal class weights & 320 & 3,933 & 0.075 & 0.926 & 0.905\\\bottomrule
+\end{tabular}\end{table}
+
+\subsection{Variable importance and errors}
+Curvature significance, curvature and fractional variability matter most to random forest (Figure~\ref{fig:imp}). Photon flux and the HR56 hardness ratio come next. This agrees with the exploration, where curvature and variability showed the clearest class differences. For logistic regression, shuffling photon flux causes a very large drop (0.77). This reflects collinearity: the three brightness variables get large coefficients of opposite sign, so breaking one of them breaks the balance. It does not mean flux is the key physical signal.
+\fig[0.8]{fig9_importance.png}{Permutation importance for random forest: drop in PR-AUC when one predictor is shuffled. Bars show the mean over 5 test folds, error bars one standard deviation.}{fig:imp}
+
+At a 0.5 cut-off, random forest finds 253 of 320 pulsars and misses 67. It wrongly flags 20 of 3,933 blazars (Table~\ref{tab:conf}). At the follow-up cut-off of Section~\ref{sec:threshold}, it misses 36 pulsars. Compared to the pulsars it finds, the missed ones are more often millisecond pulsars (78\% against 53\%) and more often carry a catalog quality flag (47\% against 20\%). They are also fainter (median $\log_{10}$ significance 0.83 against 1.44), less curved (median \texttt{LP\_beta} 0.23 against 0.40) and further from the Galactic plane (median $|b|$ 12$^\circ$ against 6$^\circ$). The missed pulsars are mostly faint, weakly curved millisecond pulsars that look like blazars.
+
+\begin{table}[H]\centering\caption{Confusion matrix for random forest at a 0.5 cut-off (out-of-fold probabilities averaged over three repeats).}\label{tab:conf}
+\begin{tabular}{lcc}\toprule
+Actual class & Predicted blazar & Predicted pulsar\\\midrule
+Blazar & 3,913 & 20\\
+Pulsar & 67 & 253\\\bottomrule
+\end{tabular}\end{table}
+
+\subsection{Calibration}
+The lowest and highest probability bins match the observed pulsar fractions well (Figure~\ref{fig:cal}). Between 0.3 and 0.8, the observed fractions are higher than predicted. For example, in the 0.5 to 0.6 bin the mean prediction is 0.56, but 80\% of the 30 sources are pulsars, which means random forest is under-confident in the middle range. These bins hold only 16 to 35 sources each, so this finding is uncertain. The Brier score of 0.017 compares well with 0.070 for a constant prediction, though the many easy blazars help it.
+\fig[0.75]{fig8_calibration.png}{Calibration of random forest probabilities in ten bins. Point size shows the number of sources.}{fig:cal}
+
+\subsection{Choosing a cut-off for follow-up}\label{sec:threshold}
+A follow-up campaign, such as a radio pulsation search, can only observe a limited number of targets. The useful measure is how many true pulsars sit in the top $N$ of the ranked list. I set the cut-off on out-of-fold probabilities, at the lowest score where precision still reaches 0.80. That is, about four in five shortlisted sources would be pulsars if new sources behaved like the labelled ones. This gives a cut-off of 0.217. It selects 355 labelled sources and keeps 284 of 320 pulsars (recall 0.89), with 71 blazars above it.
+
+Figure~\ref{fig:cap} shows the same trade-off by list size. The top 25, 50 and 100 labelled sources are all pulsars. The top 200 hold 195 pulsars (precision 0.975, recall 0.61). A small campaign can work from the top of the list with little waste. Section~\ref{sec:unassoc} explains why the real hit rate on unassociated sources will be lower.
+\fig[0.8]{fig10_capacity.png}{Precision and recall when following up the top $N$ labelled sources by random forest score. The dotted line marks the 0.80 precision cut-off.}{fig:cap}
+
+\subsection{Scoring unassociated sources}\label{sec:unassoc}
+Unassociated sources differ clearly from the labelled set (Table~\ref{tab:shift}). Their detection significance and variability index are lower on average, and their curvature is higher. Cross-validation results on labelled sources may not carry over to them. Low variability in a faint source may also reflect limited data, and not only pulsar-like behaviour.
+
+\begin{table}[H]\centering\caption{Standardized mean difference: unassociated mean minus labelled mean, divided by the square root of the average of the two variances. Observed values only. Six largest shifts shown.}\label{tab:shift}
+\begin{tabular}{lccc}\toprule
+Variable & Labelled mean & Unassociated mean & Difference\\\midrule
+$\log_{10}$ detection significance & 1.101 & 0.790 & $-1.03$\\
+$\log_{10}$ variability index & 1.518 & 1.115 & $-0.90$\\
+Fractional variability & 0.388 & 0.135 & $-0.79$\\
+Log-parabola curvature & 0.132 & 0.219 & 0.58\\
+Log-parabola index & 2.163 & 2.353 & 0.53\\
+Power-law index & 2.241 & 2.389 & 0.51\\\bottomrule
+\end{tabular}\end{table}
+
+The final random forest, refit on all labelled sources (mtry 2, min.node.size 1), scores the 2,423 unassociated sources. Most score low (Figure~\ref{fig:unas}). In total, 619 pass the cut-off. The OOD flag marks 76 sources, and 31 of them pass the cut-off. That leaves 588 unflagged candidates. Most candidates (81\%) lie within 10$^\circ$ of the Galactic plane, where pulsars cluster. Many (423 of 619) also carry a catalog quality flag, so their spectral fits deserve a second look. Table~\ref{tab:cands} lists the top 10 unflagged candidates, and Appendix~\ref{app:cands} the top 50.
+\fig[0.75]{fig11_unassoc_scores.png}{Random forest scores for the 2,423 unassociated sources. Black marks sources with the OOD flag. The dashed line is the 0.217 cut-off.}{fig:unas}
+
+\begin{table}[H]\centering\caption{Top 10 unflagged pulsar candidates among unassociated sources.}\label{tab:cands}
+\begin{tabular}{lcc}\toprule
+4FGL name & Pulsar score & $|b|$ (deg)\\\midrule
+4FGL J0854.8-4504 & 0.988 & 0.0\\
+4FGL J2041.1+4736 & 0.986 & 3.5\\
+4FGL J1616.6-5341 & 0.984 & 2.2\\
+4FGL J0933.8-6232 & 0.982 & 7.9\\
+4FGL J1908.8-0131 & 0.980 & 4.6\\
+4FGL J1517.9-5233 & 0.978 & 4.1\\
+4FGL J0039.1+6257 & 0.974 & 0.1\\
+4FGL J2133.1-6432 & 0.970 & 41.3\\
+4FGL J0953.6-1509 & 0.962 & 29.6\\
+4FGL J0237.8+5238 & 0.960 & 6.9\\
+\bottomrule
+\end{tabular}\end{table}
+
+\section{Limitations}
+\begin{itemize}
+\item \textbf{Labels and selection.} Known pulsars and blazars are not a random sample of all sources. BCU labels are less certain than other blazar labels.
+\item \textbf{Only two classes.} Unassociated sources can belong to neither class. A binary model still gives them a score. This score is not the probability of a confirmed identity.
+\item \textbf{Possible leakage.} Removing fields lowers the risk but may not remove it. Some retained flux or variability values may depend on the chosen spectral model.
+\item \textbf{Shift to unassociated sources.} Unassociated sources are fainter and less variable than the training data. The OOD flag catches only the most extreme cases.
+\item \textbf{Weak spot.} The model misses faint, weakly curved millisecond pulsars, and these may be common among unassociated sources.
+\end{itemize}
+
+\section{Conclusion}
+Catalog spectral and variability measurements separate pulsars from blazars well. All six models reach a PR-AUC far above the 0.075 random baseline, and random forest scores highest at 0.930. Flexible models add at most 0.007 PR-AUC over logistic regression, well inside fold-to-fold noise. So the answer to the research question is yes for the first part and no for the second. The separation is close to linear in these predictors, and extra complexity adds little. Curvature and variability carry most of the signal. Removing the brightness predictors costs only about 0.01 PR-AUC, so the result does not rest mainly on which sources are bright enough to identify. The hardest cases are BCU blazars and faint millisecond pulsars.
+
+For follow-up, the model gives 619 unassociated sources above a cut-off set for 80\% precision on labelled data. Of these, 31 carry the OOD flag, which leaves 588 unflagged candidates. These sources still need pulsation searches to confirm what they are. Future work could add a third ``other'' class, use the full spectral energy distribution directly, and test the model on sources newly identified in later catalog releases.
+
+\section{Recommendation}
+Use the random forest ranking to order pulsation searches, starting with the top unflagged sources. Size the list to the observing time with Figure~\ref{fig:cap}. On labelled data, the top 100 were all pulsars, and the 0.217 cut-off keeps 89\% of pulsars at 80\% precision. If a simpler model is preferred, logistic regression ranks almost as well and is easier to explain. Expect a lower hit rate on unassociated sources than on labelled data, and treat flagged sources with extra care.
+
+\section{Contribution}
+\textbf{Tanay Ayiliath:} Sole team member. Responsible for all parts of the project, including topic, data, analysis, writing and presentation.
+
+\section{AI Usage}
+Background knowledge in astronomy helped with topic selection. I used AI to find useful reference papers on suitable techniques, such as the Saito et al.\ paper \cite{saito}, and to check for mistakes in LaTeX code. AI also helped with reading the \texttt{.fit} file, including columns that store vectors.
+
+Two other major uses were as follows. First, I asked AI which catalog columns could serve as features without leaking the label. The conclusion was to exclude \texttt{SpectrumType}, \texttt{PLEC\_*}, \texttt{Pivot\_Energy}, and the association and name columns. Second, I asked AI how to handle missing values without leakage between training and test folds. The suggested solution was a fitted preprocessing object (\texttt{prep\_fit}) that learns medians, clipping limits and scaling from the training data only. \texttt{prep\_apply} then applies it to the test fold.
+
+For the final version, I used AI to extend the script with nested tuning, robustness checks, importance, the follow-up cut-off and the OOD flag, to debug the code, and to turn the draft into this report with the peer-review fixes.
+
+\begin{thebibliography}{9}
+\bibitem{dr4} Ballet, J., et al. Fermi Large Area Telescope Fourth Source Catalog Data Release 4 (4FGL-DR4). \url{https://arxiv.org/abs/2307.12546}
+\bibitem{fssc} Fermi Science Support Center. LAT 14-year Source Catalog. \url{https://fermi.gsfc.nasa.gov/ssc/data/access/lat/14yr_catalog/}
+\bibitem{pathania} Pathania, A., et al. Identification of Gamma Ray Pulsar Candidates in the Fermi-LAT 4FGL-DR4 Unassociated Sources Using Supervised Machine Learning. \url{https://arxiv.org/abs/2510.08654}
+\bibitem{saito} Saito, T., and Rehmsmeier, M. (2015). The precision-recall plot is more informative than the ROC plot when evaluating binary classifiers on imbalanced datasets. \textit{PLOS ONE}, 10(3), e0118432.
+\end{thebibliography}
+
+\clearpage
+\appendix
+\section{Appendix}
+\subsection{Full data quality summary}\label{app:quality}
+\begin{table}[H]\centering\caption{Summary of predictors for the 4,253 labelled sources, before imputation and clipping.}\small
+\begin{tabular}{lrrrrrr}\toprule
+Variable & \% missing & Mean & SD & Median & Skew & \% IQR outliers\\\midrule
+\texttt{PL\_Index} & 0.0 & 2.241 & 0.297 & 2.239 & 0.03 & 0.0\\
+\texttt{LP\_Index} & 0.0 & 2.163 & 0.346 & 2.161 & 0.02 & 0.2\\
+\texttt{LP\_beta} & 0.0 & 0.132 & 0.134 & 0.097 & 1.50 & 6.0\\
+\texttt{log\_LP\_SigCurv} & 9.1 & 0.277 & 0.434 & 0.277 & 0.07 & 3.3\\
+\texttt{log\_Signif} & 0.0 & 1.101 & 0.377 & 1.028 & 0.94 & 1.8\\
+\texttt{log\_Flux1000} & 0.0 & -9.456 & 0.534 & -9.566 & 1.18 & 2.9\\
+\texttt{log\_EnergyFlux} & 0.0 & -11.397 & 0.491 & -11.485 & 1.18 & 3.0\\
+\texttt{log\_VarIndex} & 0.0 & 1.518 & 0.596 & 1.335 & 1.73 & 7.1\\
+\texttt{FracVar} & 0.0 & 0.388 & 0.390 & 0.325 & 1.27 & 1.4\\
+\texttt{HR12} & 0.0 & 0.146 & 0.721 & 0.114 & -0.18 & 0.0\\
+\texttt{HR23} & 0.0 & 0.068 & 0.515 & -0.032 & 0.41 & 0.0\\
+\texttt{HR34} & 0.0 & -0.036 & 0.361 & -0.086 & 0.88 & 6.3\\
+\texttt{HR45} & 0.0 & -0.142 & 0.328 & -0.143 & 0.23 & 2.0\\
+\texttt{HR56} & 0.0 & -0.272 & 0.430 & -0.229 & -0.04 & 0.4\\
+\texttt{HR67} & 0.0 & -0.336 & 0.585 & -0.345 & 0.48 & 0.0\\
+\texttt{HR78} & 0.0 & -0.369 & 0.749 & -0.775 & 0.76 & 0.0\\
+\bottomrule
+\end{tabular}\end{table}
+
+\subsection{Selected tuning settings}\label{app:tuning}
+\begin{table}[H]\centering\caption{Tuning settings chosen most often across the 15 outer folds.}\small
+\begin{tabularx}{\linewidth}{lL}\toprule
+Model & Most common choices (folds out of 15)\\\midrule
+Elastic net & alpha 0.75 (5), alpha 1 (5), alpha 0.5 (3)\\
+MARS & degree 1, nprune 10 (11), degree 1, nprune 15 (3)\\
+Random forest & mtry 2, min.node.size 1 (6), mtry 2, min.node.size 5 (6)\\
+SVM (radial) & cost 1, gamma 0.01 (7), cost 10, gamma 0.01 (6)\\
+XGBoost & depth 4, rate 0.03, 200 rounds (5), depth 3, rate 0.03, 200 rounds (3), depth 4, rate 0.1, 200 rounds (3)\\\bottomrule
+\end{tabularx}\end{table}
+MARS never chose degree 2, and random forest chose mtry 2 in 13 of 15 folds. Both point to simple structure in the data.
+
+\subsection{PCA loadings}\label{app:pca}
+\begin{table}[H]\centering\caption{Loadings on the first three principal components.}\small
+\begin{tabular}{lrrr}\toprule
+Variable & PC1 & PC2 & PC3\\\midrule
+\texttt{PL\_Index} & 0.29 & $-0.42$ & 0.08\\
+\texttt{LP\_Index} & 0.26 & $-0.43$ & $-0.01$\\
+\texttt{LP\_beta} & 0.10 & 0.06 & 0.60\\
+\texttt{log\_LP\_SigCurv} & 0.30 & 0.25 & 0.27\\
+\texttt{log\_Signif} & 0.32 & 0.36 & $-0.11$\\
+\texttt{log\_Flux1000} & 0.37 & 0.30 & 0.00\\
+\texttt{log\_EnergyFlux} & 0.39 & 0.24 & $-0.07$\\
+\texttt{log\_VarIndex} & 0.32 & 0.12 & $-0.33$\\
+\texttt{FracVar} & 0.23 & $-0.07$ & $-0.31$\\
+\texttt{HR12} & 0.09 & $-0.10$ & $-0.18$\\
+\texttt{HR23} & $-0.04$ & 0.16 & 0.27\\
+\texttt{HR34} & $-0.18$ & 0.31 & 0.19\\
+\texttt{HR45} & $-0.26$ & 0.27 & $-0.13$\\
+\texttt{HR56} & $-0.23$ & 0.18 & $-0.27$\\
+\texttt{HR67} & $-0.14$ & 0.05 & $-0.15$\\
+\texttt{HR78} & 0.04 & $-0.19$ & 0.24\\
+Missing flag, \texttt{log\_LP\_SigCurv} & $-0.09$ & $-0.08$ & $-0.18$\\\midrule
+Variance explained & 26.1\% & 19.2\% & 12.0\%\\\bottomrule
+\end{tabular}\end{table}
+
+\subsection{Top 50 unflagged pulsar candidates}\label{app:cands}
+The full list of 2,423 scored sources, with OOD flags, is in \texttt{candidates.csv}, produced by the script. Catalog flag is the 4FGL \texttt{Flags} value (0 means no known fit issue).
+{\small
+\begin{longtable}{rlccc}
+\caption{Top 50 unflagged unassociated sources by random forest score.}\\\toprule
+Rank & 4FGL name & Pulsar score & $|b|$ (deg) & Catalog flag\\\midrule\endfirsthead
+\toprule Rank & 4FGL name & Pulsar score & $|b|$ (deg) & Catalog flag\\\midrule\endhead
+\bottomrule\endfoot
+1 & J0854.8-4504 & 0.988 & 0.0 & 0\\
+2 & J2041.1+4736 & 0.986 & 3.5 & 0\\
+3 & J1616.6-5341 & 0.984 & 2.2 & 0\\
+4 & J0933.8-6232 & 0.982 & 7.9 & 0\\
+5 & J1908.8-0131 & 0.980 & 4.6 & 0\\
+6 & J1517.9-5233 & 0.978 & 4.1 & 0\\
+7 & J0039.1+6257 & 0.974 & 0.1 & 0\\
+8 & J2133.1-6432 & 0.970 & 41.3 & 0\\
+9 & J0953.6-1509 & 0.962 & 29.6 & 0\\
+10 & J0237.8+5238 & 0.960 & 6.9 & 0\\
+11 & J1720.6+0708 & 0.960 & 23.4 & 0\\
+12 & J1412.1-6631 & 0.958 & 4.9 & 0\\
+13 & J0758.8-1450 & 0.956 & 7.6 & 0\\
+14 & J2112.5-3043 & 0.944 & 42.4 & 0\\
+15 & J1400.0-2415 & 0.940 & 36.0 & 0\\
+16 & J1612.1+1407 & 0.938 & 41.6 & 0\\
+17 & J2212.4+0708 & 0.937 & 38.5 & 0\\
+18 & J1225.9+2951 & 0.936 & 83.8 & 0\\
+19 & J1317.5-6316 & 0.936 & 0.6 & 8192\\
+20 & J1805.1-3618 & 0.933 & 7.2 & 0\\
+21 & J1832.4-0847 & 0.932 & 0.2 & 8192\\
+22 & J2051.7+5051 & 0.929 & 4.1 & 0\\
+23 & J1026.2-5731 & 0.923 & 0.0 & 16\\
+24 & J1730.4-0359 & 0.919 & 16.0 & 0\\
+25 & J1830.8-3132 & 0.918 & 9.8 & 0\\
+26 & J1924.8-1035 & 0.913 & 12.2 & 0\\
+27 & J1539.4-3323 & 0.908 & 17.5 & 0\\
+28 & J1717.5-5804 & 0.905 & 11.5 & 0\\
+29 & J1753.8-2538 & 0.904 & 0.1 & 0\\
+30 & J1048.5-5923 & 0.902 & 0.2 & 0\\
+31 & J0754.9-3953 & 0.898 & 6.1 & 0\\
+32 & J1808.4-3358 & 0.898 & 6.7 & 8192\\
+33 & J1817.9-3334 & 0.896 & 8.3 & 0\\
+34 & J1204.5-5032 & 0.890 & 11.6 & 0\\
+35 & J1931.1+1656 & 0.888 & 0.8 & 8196\\
+36 & J2250.5+3305 & 0.886 & 23.3 & 0\\
+37 & J0414.7-4300 & 0.868 & 46.2 & 0\\
+38 & J1329.9-6108 & 0.866 & 1.4 & 0\\
+39 & J2043.9-4802 & 0.865 & 38.3 & 0\\
+40 & J1656.5-2733 & 0.863 & 9.7 & 0\\
+41 & J2219.7-6837 & 0.850 & 42.9 & 0\\
+42 & J1630.1-1049 & 0.849 & 24.8 & 0\\
+43 & J1823.3-1340 & 0.848 & 0.1 & 0\\
+44 & J1857.1+0056 & 0.844 & 0.8 & 5\\
+45 & J1634.0-4742c & 0.844 & 0.0 & 8242\\
+46 & J0003.6+3059 & 0.842 & 30.8 & 0\\
+47 & J0533.6+5945 & 0.840 & 14.2 & 0\\
+48 & J1714.9-3324 & 0.840 & 3.0 & 8196\\
+49 & J1711.0-3002 & 0.837 & 5.6 & 0\\
+50 & J2038.4+4212 & 0.832 & 0.5 & 4\\
+\end{longtable}}
+
+\subsection{Analysis script}
+The compilable R script, \texttt{final\_analysis.R}, goes in as a separate text file. This report contains no code.
+\end{document}

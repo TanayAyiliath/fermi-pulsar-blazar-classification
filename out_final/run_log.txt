@@ -1,0 +1,99 @@
+Best model: RandomForest
+Final model setting: mtry=2, min.node.size=1
+Pulsars: 320  Blazars: 3933  Unassociated: 2423
+Baseline PR-AUC: 0.0752  Constant-prediction Brier: 0.0696
+Missing flags used (all labelled): log_LP_SigCurv
+Cut-off (precision >= 0.8): 0.2165  recall 0.8875  precision 0.8  labelled selected 355
+Pulsars missed at cut-off: 36  at 0.5: 67
+Blazars above cut-off: 71
+OOD cut (99th pct labelled Mahalanobis): 64.09
+Unassociated passing cut-off: 619  of these OOD-flagged: 31  total OOD-flagged: 76
+Run time (min): 21.1
+
+Main CV summary:
+ check n_pulsar n_blazar baseline_PR_AUC        model    PR_AUC   ROC_AUC
+  main      320     3933      0.07524101 RandomForest 0.9297780 0.9884910
+  main      320     3933      0.07524101      SVM_RBF 0.9265159 0.9846469
+  main      320     3933      0.07524101      XGBoost 0.9262062 0.9894725
+  main      320     3933      0.07524101     Logistic 0.9233484 0.9863063
+  main      320     3933      0.07524101   ElasticNet 0.9218674 0.9852585
+  main      320     3933      0.07524101         MARS 0.9204513 0.9830821
+      Brier    Recall Precision  PR_AUC_sd  ROC_AUC_sd    Brier_sd  Recall_sd
+ 0.01669161 0.7885417 0.9242861 0.02385336 0.007222426 0.003215844 0.06883788
+ 0.01591972 0.8177083 0.9205971 0.02209071 0.008557352 0.003526650 0.06156292
+ 0.01749429 0.7979167 0.8887124 0.01951156 0.003501834 0.003582666 0.06345989
+ 0.01680120 0.8145833 0.8870390 0.02357115 0.007386906 0.003177810 0.06218298
+ 0.01718718 0.8041667 0.8949588 0.02473134 0.008412394 0.003253184 0.06984384
+ 0.01670224 0.8083333 0.9120250 0.01983260 0.008368378 0.003614927 0.06745603
+ Precision_sd
+   0.03412349
+   0.03654492
+   0.02839705
+   0.03768115
+   0.03503309
+   0.03839847
+
+Robustness:
+           check        model n_pulsar n_blazar baseline_PR_AUC    PR_AUC
+            main RandomForest      320     3933      0.07524101 0.9297780
+            main     Logistic      320     3933      0.07524101 0.9233484
+ a_no_brightness RandomForest      320     3933      0.07524101 0.9183831
+ a_no_brightness     Logistic      320     3933      0.07524101 0.9153839
+        b_no_bcu RandomForest      320     2310      0.12167300 0.9789657
+        b_no_bcu     Logistic      320     2310      0.12167300 0.9759360
+    c_no_flagged RandomForest      247     3149      0.07273263 0.9578356
+    c_no_flagged     Logistic      247     3149      0.07273263 0.9575854
+ d_class_weights RandomForest      320     3933      0.07524101 0.9255126
+ d_class_weights     Logistic      320     3933      0.07524101 0.9047785
+  PR_AUC_sd
+ 0.02385336
+ 0.02357115
+ 0.02377480
+ 0.02386732
+ 0.01052706
+ 0.01356460
+ 0.01786647
+ 0.01686387
+ 0.01948175
+ 0.02646818
+
+Capacity:
+   N pulsars_found precision   recall score_at_N
+  25            25     1.000 0.078125  0.9868444
+  50            50     1.000 0.156250  0.9760058
+ 100           100     1.000 0.312500  0.9416195
+ 200           195     0.975 0.609375  0.7802976
+
+R version 4.3.3 (2024-02-29)
+Platform: x86_64-pc-linux-gnu (64-bit)
+Running under: Ubuntu 24.04.5 LTS
+
+Matrix products: default
+BLAS:   /usr/lib/x86_64-linux-gnu/blas/libblas.so.3.12.0 
+LAPACK: /usr/lib/x86_64-linux-gnu/lapack/liblapack.so.3.12.0
+
+locale:
+[1] C
+
+time zone: Etc/UTC
+tzcode source: system (glibc)
+
+attached base packages:
+[1] stats     graphics  grDevices utils     datasets  methods   base     
+
+other attached packages:
+ [1] e1071_1.7-14       ranger_0.16.0      earth_5.3.3        plotmo_3.6.2      
+ [5] TeachingDemos_2.12 plotrix_3.8-4      Formula_1.2-5      glmnet_4.1-8      
+ [9] Matrix_1.6-5       ggplot2_3.4.4     
+
+loaded via a namespace (and not attached):
+ [1] gtable_0.3.4      dplyr_1.1.4       compiler_4.3.3    tidyselect_1.2.0 
+ [5] Rcpp_1.0.12       textshaping_0.3.7 systemfonts_1.0.5 splines_4.3.3    
+ [9] scales_1.3.0      lattice_0.22-5    R6_2.5.1          labeling_0.4.3   
+[13] generics_0.1.3    shape_1.4.6       iterators_1.0.14  tibble_3.2.1     
+[17] munsell_0.5.0     pillar_1.9.0      rlang_1.1.3       utf8_1.2.4       
+[21] cli_3.6.2         withr_2.5.0       magrittr_2.0.3    class_7.3-22     
+[25] foreach_1.5.2     grid_4.3.3        lifecycle_1.0.4   vctrs_0.6.5      
+[29] proxy_0.4-27      glue_1.7.0        farver_2.1.1      ragg_1.2.7       
+[33] codetools_0.2-19  survival_3.5-8    fansi_1.0.5       colorspace_2.1-0 
+[37] tools_4.3.3       pkgconfig_2.0.3  

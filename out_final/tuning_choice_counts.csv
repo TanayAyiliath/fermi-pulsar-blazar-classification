@@ -1,0 +1,24 @@
+"model","setting","Freq"
+"ElasticNet","alpha=0.75",5
+"ElasticNet","alpha=1",5
+"ElasticNet","alpha=0.5",3
+"ElasticNet","alpha=0",1
+"ElasticNet","alpha=0.25",1
+"MARS","degree=1, nprune=10",11
+"MARS","degree=1, nprune=15",3
+"MARS","degree=1, nprune=20",1
+"RandomForest","mtry=2, min.node.size=1",6
+"RandomForest","mtry=2, min.node.size=5",6
+"RandomForest","mtry=2, min.node.size=10",1
+"RandomForest","mtry=4, min.node.size=10",1
+"RandomForest","mtry=6, min.node.size=1",1
+"SVM_RBF","cost=1, gamma=0.01",7
+"SVM_RBF","cost=10, gamma=0.01",6
+"SVM_RBF","cost=0.1, gamma=0.05",1
+"SVM_RBF","cost=100, gamma=0.01",1
+"XGBoost","max_depth=4, eta=0.03, nrounds=200",5
+"XGBoost","max_depth=3, eta=0.03, nrounds=200",3
+"XGBoost","max_depth=4, eta=0.1, nrounds=200",3
+"XGBoost","max_depth=6, eta=0.03, nrounds=500",2
+"XGBoost","max_depth=3, eta=0.1, nrounds=200",1
+"XGBoost","max_depth=4, eta=0.03, nrounds=500",1
